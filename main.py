@@ -10,13 +10,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from database import create_tables, get_connection, save_document_chunks
+from database import (
+    create_tables,
+    get_connection,
+    save_document_chunks,
+    save_document_embeddings,
+)
 from pwdlib import PasswordHash
 from typing import Literal
 from fastapi import File, UploadFile
 from pypdf import PdfReader
 from io import BytesIO
 from pathlib import Path
+from retrieval import search_authorized_chunks
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -69,6 +75,10 @@ class DocumentCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1, max_length=20000)
     visibility: Literal["private", "organization"] = "private"
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    top_k: int = Field(default=3, ge=1, le=10)
 
 @app.get("/")
 def home():
@@ -504,6 +514,105 @@ def generate_document_chunks(
     return {
         "document_id": document_id,
         "chunks_created": chunk_count,
+    }
+
+
+@app.post("/documents/{document_id}/embeddings")
+def generate_document_embeddings(
+    document_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    connection = get_connection()
+
+    try:
+        if current_user["role"] == "admin":
+            document = connection.execute(
+                """
+                SELECT id
+                FROM documents
+                WHERE id = ?
+                  AND organization_id = ?
+                """,
+                (
+                    document_id,
+                    current_user["organization_id"],
+                ),
+            ).fetchone()
+        else:
+            document = connection.execute(
+                """
+                SELECT id
+                FROM documents
+                WHERE id = ?
+                  AND organization_id = ?
+                  AND (
+                      created_by = ?
+                      OR visibility = 'organization'
+                  )
+                """,
+                (
+                    document_id,
+                    current_user["organization_id"],
+                    current_user["id"],
+                ),
+            ).fetchone()
+
+        if document is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Document not found.",
+            )
+
+    finally:
+        connection.close()
+
+    try:
+        embedding_count = save_document_embeddings(document_id)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+
+    return {
+        "document_id": document_id,
+        "embeddings_created": embedding_count,
+    }
+
+@app.post("/search")
+def search_documents(
+    request: SearchRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    query = request.query.strip()
+
+    if not query:
+        raise HTTPException(
+            status_code=422,
+            detail="Search query cannot be empty.",
+        )
+
+    ranked_chunks = search_authorized_chunks(
+        query=query,
+        current_user=current_user,
+        top_k=request.top_k,
+    )
+
+    results = [
+        {
+            "document_id": chunk["document_id"],
+            "chunk_id": chunk["chunk_id"],
+            "chunk_index": chunk["chunk_index"],
+            "content": chunk["content"],
+            "similarity": chunk["similarity"],
+        }
+        for chunk in ranked_chunks
+    ]
+
+    return {
+        "query": query,
+        "results": results,
+        "total_results": len(results),
     }
 
 @app.put("/documents/{document_id}")

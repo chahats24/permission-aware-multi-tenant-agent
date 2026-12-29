@@ -502,3 +502,118 @@ def test_employee_cannot_generate_chunks_for_another_organization(
 def test_chunk_generation_requires_authentication(client):
     response = client.post("/documents/1/chunks")
     assert response.status_code == 401
+
+
+def test_employee_can_generate_embeddings_for_own_document(
+    client, employee_accounts, monkeypatch
+):
+    import main
+
+    class FakeEmbeddingModel:
+        def encode(self, texts, **kwargs):
+            import numpy as np
+            return np.tile(
+                np.array([1.0] + [0.0] * 383),
+                (len(texts), 1),
+            )
+
+    monkeypatch.setattr(
+        main,
+        "save_document_embeddings",
+        lambda document_id: 1,
+    )
+
+    response = client.post(
+        "/documents",
+        headers=employee_accounts["employee_a"],
+        json={
+            "title": "Embedding Test",
+            "content": "This is a test document for embeddings.",
+            "visibility": "private",
+        },
+    )
+    assert response.status_code == 201
+    document_id = response.json()["id"]
+
+    chunk_response = client.post(
+        f"/documents/{document_id}/chunks",
+        headers=employee_accounts["employee_a"],
+    )
+    assert chunk_response.status_code == 200
+
+    response = client.post(
+        f"/documents/{document_id}/embeddings",
+        headers=employee_accounts["employee_a"],
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "document_id": document_id,
+        "embeddings_created": 1,
+    }
+
+
+def test_employee_cannot_generate_embeddings_for_private_document(
+    client, employee_accounts, monkeypatch
+):
+    import main
+
+    monkeypatch.setattr(
+        main,
+        "save_document_embeddings",
+        lambda document_id: 1,
+    )
+
+    response = client.post(
+        "/documents",
+        headers=employee_accounts["employee_a"],
+        json={
+            "title": "Private Embedding Test",
+            "content": "Private document content.",
+            "visibility": "private",
+        },
+    )
+    document_id = response.json()["id"]
+
+    response = client.post(
+        f"/documents/{document_id}/embeddings",
+        headers=employee_accounts["employee_b"],
+    )
+
+    assert response.status_code == 404
+
+
+def test_employee_cannot_generate_embeddings_for_another_organization(
+    client, employee_accounts, monkeypatch
+):
+    import main
+
+    monkeypatch.setattr(
+        main,
+        "save_document_embeddings",
+        lambda document_id: 1,
+    )
+
+    response = client.post(
+        "/documents",
+        headers=employee_accounts["employee_a"],
+        json={
+            "title": "Organization One Document",
+            "content": "Tenant-specific content.",
+            "visibility": "organization",
+        },
+    )
+    document_id = response.json()["id"]
+
+    response = client.post(
+        f"/documents/{document_id}/embeddings",
+        headers=employee_accounts["employee_c"],
+    )
+
+    assert response.status_code == 404
+
+
+def test_embedding_generation_requires_authentication(client):
+    response = client.post("/documents/1/embeddings")
+
+    assert response.status_code == 401
