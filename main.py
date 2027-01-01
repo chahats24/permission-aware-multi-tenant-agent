@@ -23,6 +23,7 @@ from pypdf import PdfReader
 from io import BytesIO
 from pathlib import Path
 from retrieval import search_authorized_chunks
+from rag_service import answer_question
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -79,6 +80,19 @@ class DocumentCreate(BaseModel):
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     top_k: int = Field(default=3, ge=1, le=10)
+
+class AskRequest(BaseModel):
+
+    question: str = Field(
+        min_length=1,
+        max_length=1000
+    )
+
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        le=10
+    )
 
 @app.get("/")
 def home():
@@ -881,3 +895,25 @@ def delete_document(
 for route in app.routes:
     if "document" in route.path.lower():
         print(route.path, route.methods)
+
+@app.post("/ask")
+def ask_documents(
+    request: AskRequest,
+    current_user: dict = Depends(get_current_user)
+):
+
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=422,
+            detail="Question cannot be empty."
+        )
+
+    result = answer_question(
+        question=question,
+        current_user=current_user,
+        top_k=request.top_k
+    )
+
+    return result

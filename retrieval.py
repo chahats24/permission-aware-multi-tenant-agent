@@ -1,9 +1,8 @@
-
 import numpy as np
 
 from embeddings import generate_embedding
 from database import get_authorized_chunk_embeddings
-
+MIN_SIMILARITY = 0.35
 
 def cosine_similarity(vector_a: list[float], vector_b: list[float]) -> float:
     if len(vector_a) != len(vector_b):
@@ -62,15 +61,30 @@ def search_authorized_chunks(
     current_user: dict,
     top_k: int = 3,
 ) -> list[dict]:
+
     if not query or not query.strip():
         raise ValueError("Query must not be empty.")
 
     if top_k <= 0:
         raise ValueError("top_k must be greater than zero.")
 
-    authorized_chunks = get_authorized_chunk_embeddings(current_user)
+    authorized_chunks = get_authorized_chunk_embeddings(
+        current_user
+    )
 
     if not authorized_chunks:
         return []
 
-    return rank_chunks(query, authorized_chunks, top_k)
+    ranked_chunks = rank_chunks(
+        query,
+        authorized_chunks,
+        len(authorized_chunks)
+    )
+
+    relevant_chunks = [
+        chunk
+        for chunk in ranked_chunks
+        if chunk["similarity"] >= MIN_SIMILARITY
+    ]
+
+    return relevant_chunks[:top_k]
