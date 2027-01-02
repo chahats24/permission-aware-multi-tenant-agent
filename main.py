@@ -24,6 +24,7 @@ from io import BytesIO
 from pathlib import Path
 from retrieval import search_authorized_chunks
 from rag_service import answer_question
+from llm_service import LLMServiceError
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -910,10 +911,20 @@ def ask_documents(
             detail="Question cannot be empty."
         )
 
-    result = answer_question(
-        question=question,
-        current_user=current_user,
-        top_k=request.top_k
-    )
+    try:
+        result = answer_question(
+            question=question,
+            current_user=current_user,
+            top_k=request.top_k,
+        )
+
+    except LLMServiceError:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AI service is temporarily unavailable. "
+                "Please try again."
+            ),
+        )
 
     return result

@@ -286,3 +286,34 @@ def test_context_contains_verifiable_chunk_ids(
         "[Chunk ID: 203, Document ID: 9, "
         "Chunk Index: 1]"
     ) in context
+
+def test_missing_answer_returns_refusal(
+    mock_rag,
+    monkeypatch,
+):
+
+    user = {
+        "id": 5,
+        "organization_id": 1,
+        "role": "employee",
+    }
+
+    monkeypatch.setattr(
+        rag_service,
+        "generate_answer",
+        lambda **kwargs: json.dumps({
+            "cited_chunk_ids": [10],
+        }),
+    )
+
+    result = rag_service.answer_question(
+        question="What is the leave policy?",
+        current_user=user,
+    )
+
+    assert result["answer"] == (
+        "I could not find the answer "
+        "in the available documents."
+    )
+
+    assert result["sources"] == []

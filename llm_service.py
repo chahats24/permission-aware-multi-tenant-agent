@@ -4,6 +4,9 @@ from dotenv import load_dotenv
 from groq import Groq
 import json
 
+class LLMServiceError(RuntimeError):
+    """Raised when the external LLM service fails."""
+
 load_dotenv()
 
 
@@ -78,41 +81,47 @@ def generate_answer(
     api_key = os.getenv("GROQ_API_KEY")
 
     if not api_key:
-        raise RuntimeError(
-            "GROQ_API_KEY is not configured."
+        raise LLMServiceError(
+            "AI service is not configured."
         )
 
-    client = Groq(api_key=api_key)
+    try:
+        client = Groq(api_key=api_key)
 
-    user_prompt = json.dumps(
-    {
-        "question": question,
-        "document_context": context
-    },
-    ensure_ascii=False
-)
+        user_prompt = json.dumps(
+            {
+                "question": question,
+                "document_context": context
+            },
+            ensure_ascii=False
+        )
 
-    response = client.chat.completions.create(
-        model=LLM_MODEL,
-        messages=[
-            {
-                "role": "system",
-                "content": SYSTEM_PROMPT,
-            },
-            {
-                "role": "user",
-                "content": user_prompt,
-            },
-        ],
-        temperature=0.2,
-        max_completion_tokens=256,
-    )
+        response = client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": SYSTEM_PROMPT,
+                },
+                {
+                    "role": "user",
+                    "content": user_prompt,
+                },
+            ],
+            temperature=0.2,
+            max_completion_tokens=256,
+        )
+
+    except Exception as exc:
+        raise LLMServiceError(
+            "The AI service could not generate a response."
+        ) from exc
 
     answer = response.choices[0].message.content
 
     if not answer or not answer.strip():
-        raise RuntimeError(
-            "LLM returned an empty response."
+        raise LLMServiceError(
+            "The AI service returned an empty response."
         )
 
     return answer.strip()
